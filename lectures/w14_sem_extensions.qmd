@@ -1,0 +1,1024 @@
+---
+title: "Week 14: SEM Extensions"
+date: today
+description: '<a href="lectures/w14_sem_extensions.pdf" download="w14_sem_extensions.pdf">Download PDF</a>'
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    embed-resources: true
+    self-contained-math: true
+
+---
+
+```{r}
+#| include: false
+# Data, model syntax and CACHED fits live in w14_models.R (data are simulated by
+# w14_simulate.R). Fits are stored in w14_cache/.
+source("w14_models.R")
+library(ggplot2)
+
+f3 <- function(x) formatC(x, digits = 3, format = "f")
+f2 <- function(x) formatC(x, digits = 2, format = "f")
+fmt_p <- function(p) ifelse(p < .001, "< .001", f3(p))
+
+BLU <- "#2C6FB5"; oNG <- "#E07B1A"; dk <- "#3A3A3A"; gry <- "#8A8A8A"
+
+# ---- fit-comparison table for a nested sequence of models ---------------------
+# fits: named list; ref: index of the model each is compared with (NA = none)
+fit_tab <- function(fits, labels, ref = c(NA, seq_len(length(fits) - 1))) {
+  m <- t(sapply(fits, fitMeasures, c("chisq", "df", "cfi", "rmsea", "srmr")))
+  d <- data.frame(Model = labels, chisq = m[, "chisq"], df = m[, "df"], CFI = m[, "cfi"],
+                  RMSEA = m[, "rmsea"], SRMR = m[, "srmr"])
+  d$dchi <- d$ddf <- d$p <- d$dCFI <- d$dRMSEA <- d$dSRMR <- NA_real_
+  for (i in seq_along(fits)) if (!is.na(ref[i])) {
+    l <- suppressWarnings(lavTestLRT(fits[[ref[i]]], fits[[i]]))
+    d$dchi[i] <- l[2, "Chisq diff"]; d$ddf[i] <- l[2, "Df diff"]; d$p[i] <- l[2, "Pr(>Chisq)"]
+    d$dCFI[i] <- d$CFI[i] - d$CFI[ref[i]]; d$dRMSEA[i] <- d$RMSEA[i] - d$RMSEA[ref[i]]
+    d$dSRMR[i] <- d$SRMR[i] - d$SRMR[ref[i]]
+  }
+  d$p <- ifelse(is.na(d$p), NA, fmt_p(d$p))
+  d
+}
+fit_kable <- function(d) {
+  fmt <- function(x, digits) ifelse(is.na(x), "", formatC(x, digits = digits, format = "f"))
+  out <- data.frame(Model = d$Model, `χ²` = fmt(d$chisq, 2), df = fmt(d$df, 0), CFI = fmt(d$CFI, 3),
+                    RMSEA = fmt(d$RMSEA, 3), SRMR = fmt(d$SRMR, 3), `Δχ²` = fmt(d$dchi, 2),
+                    `Δdf` = fmt(d$ddf, 0), p = ifelse(is.na(d$p), "", d$p), `ΔCFI` = fmt(d$dCFI, 3),
+                    `ΔRMSEA` = fmt(d$dRMSEA, 3), `ΔSRMR` = fmt(d$dSRMR, 3), check.names = FALSE)
+  knitr::kable(out, row.names = FALSE, align = c("l", rep("r", 11)))
+}
+
+# ---- small box-and-arrow diagram helper for the cross-lagged models -------------
+ar1 <- grid::arrow(length = grid::unit(0.2, "cm"), type = "closed")
+ar2 <- grid::arrow(length = grid::unit(0.2, "cm"), type = "closed", ends = "both")
+lag_diagram <- function(ri = FALSE) {
+  xs <- c(0, 3.4, 6.8); yse <- 2; yms <- 0; hw <- 1.0; hh <- 0.45
+  p <- ggplot() + theme_void() + coord_equal(clip = "off") +
+    expand_limits(x = c(-1.4, if (ri) 9.8 else 8.2), y = c(if (ri) -2.2 else -1.4, if (ri) 4.2 else 3.1))
+  for (t in 1:3) for (v in c("se", "ms")) {
+    y <- if (v == "se") yse else yms
+    p <- p +
+      annotate("rect", xmin = xs[t] - hw, xmax = xs[t] + hw, ymin = y - hh, ymax = y + hh, fill = dk) +
+      annotate("text", x = xs[t], y = y, colour = "white", size = 4.6, lineheight = 0.9,
+               label = paste0(if (v == "se") "Efficacy" else "Mastery", "\n", wave_names[t]))
+  }
+  for (t in 1:2) {
+    # stability (autoregressive)
+    for (y in c(yse, yms))
+      p <- p + annotate("segment", x = xs[t] + hw, xend = xs[t + 1] - hw, y = y, yend = y,
+                        colour = BLU, linewidth = 1.2, arrow = ar1)
+    # cross-lagged
+    p <- p +
+      annotate("segment", x = xs[t] + .55, xend = xs[t + 1] - .55, y = yse - hh, yend = yms + hh,
+               colour = oNG, linewidth = 1.2, arrow = ar1) +
+      annotate("segment", x = xs[t] + .55, xend = xs[t + 1] - .55, y = yms + hh, yend = yse - hh,
+               colour = oNG, linewidth = 1.2, arrow = ar1)
+  }
+  for (t in 1:3)  # same-wave association
+    p <- p + annotate("segment", x = xs[t], xend = xs[t], y = yse - hh, yend = yms + hh,
+                      colour = gry, linewidth = 1, arrow = ar2)
+  if (ri) {
+    for (t in 1:3) p <- p +
+      annotate("segment", x = 3.4, xend = xs[t], y = 3.45, yend = yse + hh, colour = gry,
+               linewidth = .8, linetype = "dashed", arrow = ar1) +
+      annotate("segment", x = 3.4, xend = xs[t], y = -1.45, yend = yms - hh, colour = gry,
+               linewidth = .8, linetype = "dashed", arrow = ar1)
+    p <- p +
+      annotate("label", x = 3.4, y = 3.7, label = "Random intercept: Efficacy", size = 4.4,
+               fill = "white", colour = dk, linewidth = .6) +
+      annotate("label", x = 3.4, y = -1.7, label = "Random intercept: Mastery", size = 4.4,
+               fill = "white", colour = dk, linewidth = .6) +
+      geom_path(data = data.frame(x = c(5.3, 8.4, 8.4, 5.3), y = c(3.7, 3.7, -1.7, -1.7)),
+                aes(x, y), colour = gry, linewidth = 1, arrow = ar2)
+  }
+  p
+}
+```
+
+# Agenda
+
+- The invariance ladder
+- Multigroup models in lavaan
+- Non-recursive models
+- Other SEM extensions
+- Course evaluations
+
+
+## Overview
+
+What extra information do we need to say something we can't say from one covariance matrix?
+
+# Group Differences {background-color="#f4f4f4"}
+
+## Group Differences & measurement in SEM
+
+Differences can come from 
+
+1. True differences between groups. Ex: Group B is more motivated.
+2. Differences in how measurement works across groups: Ex: Group B answers items differently
+
+## Measurement Invariance 
+
+Do the items relate to the construct in the same way across groups?  
+
+- items load on the same latent variable across groups (structure) AND
+- items have the same loading across groups (metric) AND
+- items have same intercept across groups (scalar)
+
+## The data: Holzinger & Swineford (1939) {.smaller}
+
+Nine mental-ability tests, intended to measure three abilities, given to 7th–8th graders at two schools (`Pasteur`, *n* = `r sum(hs$school == "Pasteur")`; `Grant-White`, *n* = `r sum(hs$school == "Grant-White")`).
+
+| Variable | Test | Intended ability |
+|----------|------|------------------|
+| `x1` | Visual perception | Visual (spatial) |
+| `x2` | Cubes | Visual (spatial) |
+| `x3` | Lozenges | Visual (spatial) |
+| `x4` | Paragraph comprehension | Textual (verbal) |
+| `x5` | Sentence completion | Textual (verbal) |
+| `x6` | Word meaning | Textual (verbal) |
+| `x7` | Speeded addition | Speed |
+| `x8` | Speeded counting of dots | Speed |
+| `x9` | Speeded discrimination of straight and curved capitals | Speed |
+
+## A Diagram {.smaller}
+
+:::: {.columns}
+
+::: {.column width="30%"}
+<br>
+
+**item<sub>1</sub>** =<br>
+&nbsp;&nbsp;<span style="color:#E07B1A">intercept<sub>1</sub></span><br>
+&nbsp;&nbsp;+ loading<sub>1</sub> × construct<br>
+&nbsp;&nbsp;+ error<sub>1</sub>
+
+**item<sub>2</sub>** =<br>
+&nbsp;&nbsp;<span style="color:#E07B1A">intercept<sub>2</sub></span><br>
+&nbsp;&nbsp;+ loading<sub>2</sub> × construct<br>
+&nbsp;&nbsp;+ error<sub>2</sub>
+
+**item<sub>n</sub>** =<br>
+&nbsp;&nbsp;<span style="color:#E07B1A">intercept<sub>n</sub></span><br>
+&nbsp;&nbsp;+ loading<sub>n</sub> × construct<br>
+&nbsp;&nbsp;+ error<sub>n</sub>
+
+:::
+
+::: {.column width="70%"}
+
+```{r}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 5.4
+ell <- function(cx, cy, rx = 0.95, ry = 0.5) {
+  th <- seq(0, 2 * pi, length.out = 100)
+  data.frame(x = cx + rx * cos(th), y = cy + ry * sin(th))
+}
+hs_diagram <- function() {
+  fx <- c(2, 5.6, 9.2); fn <- c("Visual", "Textual", "Speed")
+  p <- ggplot() + theme_void() + coord_equal(clip = "off") +
+    expand_limits(x = c(-0.6, 11.8), y = c(-0.6, 11.8))
+  for (g in 1:2) {
+    y0 <- if (g == 1) 6.2 else 0           # bottom of this group's panel
+    yf <- y0 + 3.6; yi <- y0 + 1.7         # factor / indicator centres
+    gname <- c("Pasteur", "Grant-White")[g]
+    p <- p +
+      annotate("rect", xmin = -0.5, xmax = 11.4, ymin = y0 - 0.4, ymax = y0 + 5.3,
+               fill = NA, colour = gry, linewidth = .6) +
+      annotate("label", x = 0.1, y = y0 + 5.3, label = gname, size = 5, fontface = "bold",
+               fill = "white", colour = dk, linewidth = 0, hjust = 0)
+    # constant "1" (triangle): intercepts of the indicators
+    tx <- fx[2]
+    p <- p +
+      geom_polygon(data = data.frame(x = tx + c(-0.4, 0.4, 0), y = y0 + c(0, 0, 0.7)),
+                   aes(x, y), fill = oNG) +
+      annotate("text", x = tx, y = y0 + 0.22, label = "1", colour = "white", size = 4.4)
+    for (xi in fx[rep(1:3, each = 3)] + rep(c(-1.15, 0, 1.15), 3))
+      p <- p + annotate("segment", x = tx + (xi - tx) * 0.06, xend = xi, y = y0 + 0.7, yend = yi - 0.3,
+                        colour = oNG, linewidth = .8, arrow = ar1)
+    for (k in 1:3) {
+      p <- p + geom_polygon(data = ell(fx[k], yf), aes(x, y), fill = BLU) +
+        annotate("text", x = fx[k], y = yf, label = fn[k], colour = "white", size = 4.6)
+      for (j in 1:3) {
+        xi <- fx[k] + c(-1.15, 0, 1.15)[j]; n <- (k - 1) * 3 + j
+        p <- p +
+          annotate("rect", xmin = xi - 0.45, xmax = xi + 0.45, ymin = yi - 0.3, ymax = yi + 0.3, fill = dk) +
+          annotate("text", x = xi, y = yi, label = paste0("x", n), colour = "white", size = 4.4) +
+          annotate("segment", x = fx[k] + (xi - fx[k]) * 0.35, xend = xi, y = yf - 0.5, yend = yi + 0.3,
+                   colour = dk, linewidth = 1, arrow = ar1)
+      }
+    }
+    for (cv in list(c(2, 5.6, -0.5), c(5.6, 9.2, -0.5), c(2, 9.2, -0.35)))
+      p <- p + geom_curve(data = data.frame(x = fx[match(cv[1], fx)], xend = fx[match(cv[2], fx)],
+                                            y = yf + 0.5, yend = yf + 0.5),
+                          aes(x = x, xend = xend, y = y, yend = yend), curvature = cv[3],
+                          colour = gry, linewidth = 1, arrow = ar2)
+  }
+  p
+}
+hs_diagram()
+```
+
+
+:::
+
+::::
+
+
+
+
+
+## The Invariance Ladder
+
+Fit a multigroup CFA, then progressively constrain parameters to be equal across groups and ask whether fit gets meaningfully worse.
+
+::: {.incremental}
+1. **Configural**: same *structure* (same items load on same factors)
+2. **Metric**: + equal **loadings**
+3. **Scalar**: + equal **intercepts**
+:::
+
+. . .
+
+Each step is **nested** in the previous one, so we can compare them with Δχ² and Δ fit indices, just like in w12.
+
+## What the item parameters mean {.smaller}
+
+For item $j$ in group $g$:
+
+$$\text{item}_{jg} = \text{intercept}_{jg} + \text{loading}_{jg} \times \text{construct}_g + \text{error}_{jg}$$
+
+$$x_{jg} = \tau_{jg} + \lambda_{jg}\,\eta_g + \varepsilon_{jg}$$
+
+| Symbol | Name | Interpretation |
+|---|---|---|
+| $\lambda$ | loading | how strongly the item reflects the construct |
+| $\tau$ | intercept | expected item score when the latent variable = 0 |
+| $\eta$ | latent variable (construct) |  |
+| $\varepsilon$ | residual | item-specific variance |
+
+. . .
+
+## Visualizing the ladder {.smaller}
+
+```{r}
+#| echo: false
+#| fig-width: 11
+#| fig-height: 3.9
+lines <- rbind(
+  data.frame(panel = "Configural", g = c("A", "B"), a = c(2.0, 3.0), b = c(0.9, 0.45)),
+  data.frame(panel = "Metric",     g = c("A", "B"), a = c(2.0, 3.0), b = c(0.7, 0.7)),
+  data.frame(panel = "Scalar",     g = c("A", "B"), a = c(2.5, 2.5), b = c(0.7, 0.7)))
+lines$panel <- factor(lines$panel, c("Configural", "Metric", "Scalar"))
+ggplot(lines) +
+  geom_abline(aes(intercept = a, slope = b, colour = g, linetype = g), linewidth = 1.6) +
+  scale_colour_manual(values = c(A = BLU, B = oNG)) +
+  scale_linetype_manual(values = c(A = "solid", B = "22")) +
+  coord_cartesian(xlim = c(-2, 2), ylim = c(0.5, 4.5)) +
+  facet_wrap(~panel, labeller = as_labeller(c(
+    Configural = "Configural: lines can differ\nin loading (slope) AND intercept",
+    Metric = "Metric: parallel lines\n(equal loadings)",
+    Scalar = "Scalar: one line\n(equal loadings AND intercepts)"))) +
+  labs(x = "Latent construct", y = "Expected item score", colour = "Group", linetype = "Group") +
+  theme_minimal(base_size = 15) +
+  theme(strip.text = element_text(size = 14, face = "bold"), legend.position = "bottom",
+        axis.line = element_line(colour = dk, linewidth = .7),
+        axis.ticks = element_line(colour = dk))
+```
+
+At the scalar level, groups can still differ, but only in **where they sit along the shared line** (the latent mean).
+
+## What each level lets you claim {.smaller}
+
+| Level | Constrained equal | If it holds, you can... |
+|---|---|---|
+| **Configural** | nothing (same pattern only) | say the construct has the *same structure* in each group |
+| **Metric** | loadings | compare **relationships** (e.g. factor covariances, structural paths) across groups |
+| **Scalar** | loadings + intercepts | compare **latent means** across groups |
+
+. . .
+
+Claim gets *stronger* as the constraint gets *tighter*. If a rung fails, you stop climbing, or you relax it (**partial invariance**).
+
+
+## Guidelines for evaluating each step
+
+Compare each model to the **previous, less constrained** one:
+
+- **Δχ²** (nested LRT): significant → constraints hurt fit. Oversensitive in large samples.
+- **ΔCFI**: a **decrease** of more than .010 suggests non-invariance
+- **ΔRMSEA**: an **increase** of about .015 or more
+- **ΔSRMR**: an **increase** of about .030 or more for loadings (.015 or more for intercepts)
+- Changes in the *better-fitting* direction are not a concern
+
+. . .
+
+
+## Partial invariance {.smaller}
+
+When a rung fails, don't throw out the comparison entirely:
+
+1. Find the **source**: which loadings or intercepts differ? (modification indices / score tests)
+2. **Free** those parameters in one group, keeping the rest constrained
+3. Re-test against the previous step
+4. Proceed *if* enough invariant indicators remain
+
+. . .
+
+**Guidelines:**
+
+- Each factor needs **at least two invariant indicators** (the marker plus one more) for latent means to be comparable
+- Free **as few parameters as possible**, one at a time, and justify each
+- Report exactly which parameters were freed
+
+## Practical issues {.smaller}
+
+::: {.incremental}
+- **Sample size per group.** No magic number. Roughly ≥ 100 per group for a small CFA, more for complex models. With **unequal** groups, the large group dominates, and non-invariance in the small group may go undetected.
+- **The marker (reference) indicator.** lavaan fixes the first loading to 1 in each group. If that item is itself non-invariant, everything looks off. Check by changing the marker.
+- **Identification under constraints.** Latent means are only identified once intercepts are constrained; lavaan fixes the first group's latent means to 0 and estimates the others *relative to it*.
+- **More than two groups.** Pairwise comparisons multiply. For many groups, look at *alignment* or approximate-invariance methods.
+- **Ordinal items.** Need an extra step (invariance of *thresholds*) with WLSMV.
+- **Statistical ≠ substantive.** Always ask whether detected non-invariance is large enough to change conclusions.
+:::
+
+## Pause & Reflect {background-color="#fff6e5"}
+
+1. What are the steps on the measurement invariance ladder? 
+2. What does each step tell us? 
+
+## Example: Holzinger & Swineford (1939) {.smaller}
+
+Mental-ability tests for 7th–8th graders at two schools (`Pasteur`, *n* = `r sum(hs$school == "Pasteur")`; `Grant-White`, *n* = `r sum(hs$school == "Grant-White")`).
+
+| Factor | Indicators |
+|---|---|
+| **Visual** | x1 visual perception, x2 cubes, x3 lozenges |
+| **Textual** | x4 paragraph comprehension, x5 sentence completion, x6 word meaning |
+| **Speed** | x7 addition, x8 counting dots, x9 straight-curved capitals |
+
+. . .
+
+## Example RQ
+
+Do Pasteur and Grant-White students differ in visual, textual, and speed ability?
+
+To answer it fairly, we first need to know whether the tests measure those abilities the same way at both schools:
+
+1. Is the three-factor structure the same in both schools? (configural)
+2. Do the items relate to the factors equally, with equal loadings? (metric)
+3. Does the same factor level produce the same item score, with equal intercepts? (scalar)
+4. If so (fully or partly), do the schools differ in **average ability** on each factor?
+
+## Specify: one model, add `group =` {.smaller}
+
+```r
+hs_model <- '
+  visual  =~ x1 + x2 + x3
+  textual =~ x4 + x5 + x6
+  speed   =~ x7 + x8 + x9
+'
+
+# Configural: same structure in each group, all parameters free to differ
+fit_config <- lavaan(hs_model, data = HolzingerSwineford1939, group = "school",
+                     int.ov.free = TRUE, int.lv.free = FALSE,
+                     auto.fix.first = TRUE, auto.fix.single = TRUE,
+                     auto.var = TRUE, auto.cov.lv.x = TRUE, auto.cov.y = TRUE)
+
+# Metric: + equal loadings
+fit_metric <- lavaan(hs_model, data = HolzingerSwineford1939, group = "school",
+                     group.equal = "loadings",
+                     int.ov.free = TRUE, int.lv.free = FALSE, auto.fix.first = TRUE,
+                    auto.fix.single = TRUE, auto.var = TRUE,
+                    auto.cov.lv.x = TRUE, auto.cov.y = TRUE)
+
+# Scalar: + equal intercepts
+fit_scalar <- lavaan(hs_model, data = HolzingerSwineford1939, group = "school",
+                     group.equal = c("loadings", "intercepts"),
+                     int.ov.free = TRUE, int.lv.free = FALSE, auto.fix.first = TRUE,
+                    auto.fix.single = TRUE, auto.var = TRUE,
+                    auto.cov.lv.x = TRUE, auto.cov.y = TRUE)
+```
+
+. . .
+
+- `group =` fits one joint model: the same structure in each group, with each group's parameters free unless constrained (and turns on the mean structure when intercepts are constrained)
+- `group.equal =` is the **only** thing that changes between models
+
+## Step 1: Configural fit {.smaller}
+
+```{r}
+#| echo: false
+fm1 <- fitMeasures(hs_fits$config, c("chisq", "df", "cfi", "rmsea", "srmr"))
+knitr::kable(
+  data.frame(`χ²` = f2(fm1["chisq"]), df = fm1["df"], CFI = f3(fm1["cfi"]),
+             RMSEA = f3(fm1["rmsea"]), SRMR = f3(fm1["srmr"]),
+             check.names = FALSE),
+  row.names = FALSE, align = "r")
+```
+
+. . .
+
+::: {.callout-warning}
+That is only **marginal** fit (CFI is below .95, RMSEA is high). In a real analysis you'd fix the baseline model first (e.g. with the w9 tools). We proceed because this is *the* textbook invariance dataset, but notice that the baseline sets the ceiling for every later model.
+:::
+
+. . .
+
+Configural invariance is "supported" in the sense that the same three-factor pattern is reasonable in both groups, so we can climb to the next rung.
+
+## Step 2–3: Metric and scalar {.smaller}
+
+```{r}
+#| echo: false
+hs_tab <- fit_tab(hs_fits[c("config", "metric", "scalar")], c("Configural", "+ Loadings (metric)", "+ Intercepts (scalar)"))
+fit_kable(hs_tab)
+```
+
+::: {.fragment}
+- **Metric:** Δχ²(`r hs_tab$ddf[2]`) = `r f2(hs_tab$dchi[2])`, *p* = `r hs_tab$p[2]`; ΔCFI = `r f3(hs_tab$dCFI[2])`. **Loadings are invariant**, so we can compare factor covariances and paths.
+:::
+::: {.fragment}
+- **Scalar:** Δχ²(`r hs_tab$ddf[3]`) = `r f2(hs_tab$dchi[3])`, *p* `r ifelse(hs_tab$p[3] == "< .001", "< .001", paste("=", hs_tab$p[3]))`; ΔCFI = `r f3(hs_tab$dCFI[3])`. **Intercepts are *not* invariant**, so we can't yet compare latent means.
+:::
+
+## Where does scalar break? {.smaller}
+
+Score tests tell us which constraint, if freed, would improve fit most:
+
+```r
+lavTestScore(fit_scalar)   # univariate score tests: one per constraint
+```
+
+```{r}
+#| echo: false
+sc_fit <- hs_fits$scalar
+st <- lavTestScore(sc_fit)$uni
+pt <- parTable(sc_fit)
+st$param <- sapply(st$lhs, function(l) { r <- pt[pt$plabel == l, ]; paste(r$lhs, r$op, r$rhs)[1] })
+st <- st[order(-st$X2), ][1:5, ]
+knitr::kable(data.frame(Constraint = st$param, `χ²` = st$X2, df = st$df, p = fmt_p(st$p.value),
+                        check.names = FALSE), digits = 2, row.names = FALSE)
+```
+
+::: {.fragment}
+The intercepts of **x3** (lozenges) and **x7** (addition) stand out. Pasteur and Grant-White students with the same *latent* ability score differently on these two tests.
+:::
+
+## Partial scalar invariance {.smaller}
+
+Free just those two intercepts (everything else stays constrained):
+
+```r
+fit_partial <- lavaan(hs_model, data = HolzingerSwineford1939, group = "school",
+                      group.equal   = c("loadings", "intercepts"),
+                      group.partial = c("x3 ~ 1", "x7 ~ 1"),
+                      int.ov.free = TRUE, int.lv.free = FALSE, auto.fix.first = TRUE,
+                      auto.fix.single = TRUE, auto.var = TRUE,
+                      auto.cov.lv.x = TRUE, auto.cov.y = TRUE)
+```
+
+```{r}
+#| echo: false
+fit_kable(fit_tab(hs_fits[c("metric", "scalar", "partial")],
+                  c("Metric", "Full scalar", "Partial scalar"), ref = c(NA, 1, 1)))
+```
+
+::: {.fragment}
+Compared with the **metric** model, partial scalar fits about as well (ΔCFI = `r f3(hs_fits$partial |> fitMeasures("cfi") - fitMeasures(hs_fits$metric, "cfi"))`; Δχ² *p* = `r fmt_p(lavTestLRT(hs_fits$metric, hs_fits$partial)[2, "Pr(>Chisq)"])`).
+Each factor still has ≥ 2 invariant indicators, so **latent means can be compared**.
+:::
+
+## Latent mean differences {.smaller}
+
+::: {.callout-note title="Question"}
+**Do the schools differ in average ability on each factor?** (A structural question, not a measurement one: we now assume the measurement is comparable.)
+:::
+
+With intercepts (mostly) equal, lavaan fixes the latent means to 0 in the **first group** (`Pasteur`) and estimates the second group's means *relative to it*.
+
+```{r}
+#| echo: false
+pe <- parameterEstimates(hs_fits$partial, standardized = TRUE)
+lm_tab <- subset(pe, op == "~1" & lhs %in% c("visual", "textual", "speed") & group == 2)
+knitr::kable(data.frame(Factor = lm_tab$lhs, `Grant-White − Pasteur` = lm_tab$est, SE = lm_tab$se,
+                        z = lm_tab$z, p = fmt_p(lm_tab$pvalue), check.names = FALSE),
+             digits = 3, row.names = FALSE)
+```
+
+::: {.fragment}
+**Interpretation.** Grant-White students are about `r f2(lm_tab$est[lm_tab$lhs == "textual"])` units higher on the **textual** factor (*p* `r ifelse(lm_tab$pvalue[lm_tab$lhs == "textual"] < .001, "< .001", paste("=", f3(lm_tab$pvalue[lm_tab$lhs == "textual"])))`). The schools do not differ detectably on visual or speed. Because x3 and x7 had their own intercepts, that comparison isn't distorted by those two items.
+:::
+
+## Comparing structure across groups {.smaller}
+
+::: {.callout-note title="Question"}
+**Are the abilities organized the same way at both schools?** Is each ability equally spread out (factor variances), and do the abilities relate to each other equally strongly (factor covariances)?
+:::
+
+With (partial) scalar invariance in place, we constrain the factor variances and covariances to be equal and test whether fit gets worse:
+
+```r
+fit_struct <- lavaan(hs_model, data = HolzingerSwineford1939, group = "school",
+                     group.equal   = c("loadings", "intercepts",
+                                       "lv.variances", "lv.covariances"),
+                     group.partial = c("x3 ~ 1", "x7 ~ 1"),
+                     int.ov.free = TRUE, int.lv.free = FALSE, auto.fix.first = TRUE,
+                    auto.fix.single = TRUE, auto.var = TRUE,
+                    auto.cov.lv.x = TRUE, auto.cov.y = TRUE)
+lavTestLRT(fit_partial, fit_struct)
+```
+
+```{r}
+#| echo: false
+fit_kable(fit_tab(hs_fits[c("partial", "eqvar")], c("Partial scalar", "+ Equal factor (co)variances")))
+```
+
+::: {.fragment}
+Equal factor (co)variances do not significantly worsen fit (*p* = `r fmt_p(lavTestLRT(hs_fits$partial, hs_fits$eqvar)[2, "Pr(>Chisq)"])`): the **spread of the abilities and how they relate** is similar at the two schools. The same logic (constrain, then test) extends to **regression paths** in a multigroup LVPA, with `group.equal = "regressions"`.
+:::
+
+## Reporting invariance {.smaller}
+
+A table like this one belongs in your methods or results, plus the decisions behind it:
+
+| Include | Example |
+|---|---|
+| Sample sizes per group | Pasteur *n* = 156; Grant-White *n* = 145 |
+| Estimator & software | ML, lavaan |
+| Fit of each step | χ², df, CFI, RMSEA, SRMR |
+| Comparison criteria | Δχ² and ΔCFI ≤ .01 |
+| Partial invariance | x3 and x7 intercepts freed (source, rationale) |
+| What the final model supports | latent means comparable on all three factors (partial scalar) |
+
+. . .
+
+Maps onto the **APA JARS** items we reviewed in w13 (model specification, estimation, fit, and *any* model modifications).
+
+---
+
+## Rlab 1
+
+
+# Part 2: Non-recursive Models and Time {background-color="#f4f4f4"}
+
+## Back to w4: a non-recursive model
+
+:::: {.columns}
+::: {.column width="50%"}
+
+Effects that run **in both directions** (a feedback loop):
+
+```{r}
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 4.6
+ggplot() +
+  annotate("segment", x = -0.5, y = 1.6, xend = -0.5, yend = 0.6, colour = BLU, linewidth = 1.3, arrow = ar1) +
+  annotate("segment", x = 0.5, y = 0.6, xend = 0.5, yend = 1.6, colour = oNG, linewidth = 1.3, arrow = ar1) +
+  annotate("rect", xmin = -1.25, xmax = 1.25, ymin = 1.65, ymax = 2.75, fill = dk) +
+  annotate("text", x = 0, y = 2.2, label = "Self-efficacy", colour = "white", size = 5) +
+  annotate("rect", xmin = -1.25, xmax = 1.25, ymin = -0.55, ymax = 0.55, fill = dk) +
+  annotate("text", x = 0, y = 0, label = "Quiz score", colour = "white", size = 5) +
+  coord_equal(clip = "off") + expand_limits(x = c(-1.9, 1.9)) + theme_void()
+```
+
+:::
+::: {.column width="50%"}
+
+Does efficacy raise scores, or do scores raise efficacy?
+
+. . .
+
+With **one** cross-sectional covariance matrix there is a single number, $\sigma_{ES}$, for two paths ($b$ and $b^*$).
+
+. . .
+
+**The data alone can't tell them apart.** We need **extra information**.
+
+:::
+::::
+
+## Two sources of extra information
+
+:::: {.columns}
+::: {.column width="50%"}
+### Time
+Measure the variables **repeatedly**. Earlier values can only affect later ones, so *when* things happen breaks the symmetry.
+
+:::
+::: {.column width="50%"}
+### Instruments
+Find a variable that affects **one** side of the loop but reaches the other **only through** it. *Which* side it enters breaks the symmetry.
+
+:::
+::::
+
+## Using time: cross-lagged panel model (CLPM)
+
+Efficacy and mastery, measured each term, *fall → winter → spring*:
+
+```{r}
+#| echo: false
+#| fig-width: 11
+#| fig-height: 4.6
+lag_diagram(FALSE)
+```
+
+::: {style="font-size:70%"}
+<span style="color:#2C6FB5">**■ Stability (autoregressive)**</span>: how much a student's own prior score carries forward.&nbsp;&nbsp;
+<span style="color:#E07B1A">**■ Cross-lagged**</span>: effect of the *other* variable at the previous wave.&nbsp;&nbsp;
+<span style="color:#8A8A8A">**■ Same-wave association**</span>
+:::
+
+## Why time breaks the symmetry
+
+The cross-lagged path **Efficacy(t) → Mastery(t+1)** is not the same parameter as **Mastery(t) → Efficacy(t+1)**:
+
+- Each has a **different time ordering**, so each gets **its own coefficient** instead of sharing one covariance
+- Autoregressive paths **control for the prior level** of the outcome, so a cross-lag asks whether X *predicts change* in Y beyond where Y already was
+
+. . .
+
+::: {.callout-note}
+**What this still isn't:** a proof of causation. It is *temporal precedence* + control for stability. Unmeasured confounders that vary over time can still produce cross-lags.
+:::
+
+## The problem with the classic CLPM
+
+The CLPM assumes everyone **shares the same stable trait-level**: it has no room for **stable differences between people**.
+
+. . .
+
+If some students are *always* more confident, and *always* score higher:
+
+- That stable correlation gets **absorbed into the autoregressive and cross-lagged paths**
+- Stability looks higher than it is; cross-lags can appear when only a stable between-person association exists
+
+. . .
+
+**RI-CLPM** (random-intercept CLPM; Hamaker, Kuiper & Grasman, 2015) separates:
+
+- **Between-person**, stable differences: a *random intercept* for each construct
+- **Within-person** change over time: where cross-lags & stability are estimated (*"when a student is above their own usual level..."*)
+
+## RI-CLPM
+
+```{r}
+#| echo: false
+#| fig-width: 11
+#| fig-height: 5.4
+lag_diagram(TRUE)
+```
+
+::: {style="font-size:70%"}
+Boxes now show each student's **deviation from their own typical level**. The random intercepts carry what is stable. In practice, RI-CLPM generally gives a **more defensible** answer to *"does X predict later change in Y within a person?"* Costs: needs ≥ 3 waves and lots of data (power!).
+:::
+
+## Repeated indicators: correlated residuals
+
+If the **same item** is asked at every wave, its **unique** variance is shared across time (same wording, same response style):
+
+- Free residual covariances: `se1_t1 ~~ se1_t2 + se1_t3`, `se1_t2 ~~ se1_t3` (for every item)
+- Leaving them out can **inflate** stability paths and distort the structural parameters
+
+. . .
+
+This is different from the *ad hoc* residual covariances we freed in w12 (item-pair similarity from modification indices): here they are **theory-driven**, *expected from the design*, and you add them from the start.
+
+## Longitudinal measurement invariance {.smaller}
+
+Same ladder as Part 1, with **time** playing the role of **group**:
+
+| Level | Question over time |
+|---|---|
+| Configural | Same structure at each wave? |
+| Metric | Does each item relate to the construct equally at each wave? |
+| Scalar | Does an item score mean the same *amount* at each wave? |
+
+. . .
+
+**Why it matters here:** to say "efficacy rose from fall to spring," we need at least scalar (or partial scalar) invariance.
+
+## Practical issues for longitudinal models {.smaller}
+
+::: {.incremental}
+- **Number of waves.** CLPM: ≥ 2. **RI-CLPM: ≥ 3**; with only 3 waves, estimates can be unstable.
+- **Sample size.** RI-CLPM is data-hungry (separating between from within takes information). Estimates from small samples can be wildly noisy.
+- **The lag matters.** Cross-lags depend on the spacing between waves. Effects that unfold over weeks look different at a 1-year lag.
+- **Stationarity.** Are autoregressive and cross-lagged paths *equal* across waves? Testable (constrain, compare), and makes the model simpler.
+- **Attrition.** Missingness is the rule: use FIML (+ MLR) and examine who drops out.
+- **Time-varying vs time-invariant confounders.** RI handles the *stable* ones; it does not handle time-varying ones.
+:::
+
+## Pause & Reflect {background-color="#fff6e5"}
+
+1. What is one way to determine the direction of relationships in non-recursive models? 
+2. Explain the difference between cross-lagged models and random-intercepts cross-lagged models do 
+
+## Example: Assessment study {.smaller}
+
+**Simulated** district-wide benchmark study: `r nrow(long)` students, three waves (fall, winter, spring).
+
+| Construct | Indicators (each wave) |
+|---|---|
+| **Assessment self-efficacy** | `se1`–`se3`: three 1–7 items ("I can show what I know on a test") |
+| **Content mastery** | `ms1`–`ms3`: three formative quiz subscale scores (0–100) |
+
+. . .
+
+**Question:** Within students, does **efficacy** predict later **mastery**, does **mastery** predict later **efficacy**, or both?
+
+
+
+## Plan
+
+1. Check **longitudinal measurement invariance** for each construct
+2. Fit the **RI-CLPM** (using the invariant measurement model)
+
+*(Data from `w14_simulate.R`; the true values are known, so we can check what the model recovers.)*
+
+## Step 1a: Specify configural invariance (efficacy) {.smaller}
+
+```{r}
+#| echo: false
+cat(long_inv_model("se", "configural"))
+```
+
+::: {style="font-size:75%"}
+- A **wave factor** at each time, with the first loading fixed to 1 (marker)
+- **Repeated-indicator** residual covariances (`se1_t1 ~~ se1_t2 + se1_t3`, ...)
+- Latent means fixed to 0 at all waves (they cannot be estimated until intercepts are constrained)
+:::
+
+## Step 1b: Add constraints {.smaller}
+
+**Metric:** give the loadings the same label at every wave
+
+```{r}
+#| echo: false
+cat(strsplit(meas_syntax("se", "metric"), "\n")[[1]][1:3], sep = "\n")
+```
+
+. . .
+
+**Scalar:** give the intercepts the same label too, and free the latent means from wave 2 on
+
+```{r}
+#| echo: false
+sc_lines <- strsplit(long_inv_model("se", "scalar"), "\n")[[1]]
+cat(sc_lines[grepl("~ i1_se\\*1|~ 0\\*1|^se_[23] ~ 1", sc_lines)], sep = "\n")
+```
+
+*(Intercepts for items 2 and 3 are labelled the same way: `i2_se`, `i3_se`.)*
+
+## Step 1c: Invariance results {.smaller}
+
+::: {.panel-tabset}
+
+### Efficacy
+
+```{r}
+#| echo: false
+fit_kable(fit_tab(long_inv$se[c("configural", "metric", "scalar", "partial")],
+                  c("Configural", "+ Loadings", "+ Intercepts", "Partial scalar"), ref = c(NA, 1, 2, 2)))
+```
+
+- Loadings are invariant over time (ΔCFI ≈ 0).
+- **Scalar fails badly**: the drop in CFI is far past .01 and RMSEA jumps.
+- Freeing **one** intercept, `se2` at the spring wave, restores fit.
+
+### Mastery
+
+```{r}
+#| echo: false
+fit_kable(fit_tab(long_inv$ms[c("configural", "metric", "scalar")],
+                  c("Configural", "+ Loadings", "+ Intercepts")))
+```
+
+- Full scalar invariance holds: mastery scores are comparable over time.
+
+:::
+
+## Step 1d: Interpretation
+
+```{r}
+#| echo: false
+pe_se <- parameterEstimates(long_inv$se$partial)
+int <- subset(pe_se, op == "~1" & lhs %in% c("se2_t1", "se2_t2", "se2_t3"))
+```
+
+- **Efficacy:** the `se2` intercept at **Spring** is about `r f2(int$est[int$lhs == "se2_t3"] - int$est[int$lhs == "se2_t1"])` points higher than at Fall/Winter (`r f2(int$est[int$lhs == "se2_t1"])` → `r f2(int$est[int$lhs == "se2_t3"])`) at the *same* latent efficacy.
+- That one item drifted **upward** between Winter and Spring: e.g. by spring, students are practising that kind of question, so it reads differently.
+- With one freed intercept, the two other items still anchor the comparison (≥ 2 invariant indicators), so **latent efficacy remains comparable** over time.
+- **Mastery** needs no adjustments.
+
+## Step 2: RI-CLPM syntax (1/3): between-person {.smaller}
+
+Wave factors come from the invariant measurement model above. Then:
+
+```r
+# Random intercepts: each loads 1 on all three wave factors
+RI_se =~ 1*se_1 + 1*se_2 + 1*se_3
+RI_ms =~ 1*ms_1 + 1*ms_2 + 1*ms_3
+
+RI_se ~~ RI_se
+RI_ms ~~ RI_ms
+RI_se ~~ RI_ms          # stable association between constructs
+```
+
+. . .
+
+The random intercept is a **latent trait**: whatever part of each student's score at *every* wave is the same.
+
+## Step 2: RI-CLPM syntax (2/3): within-person {.smaller}
+
+```r
+# Within-person factors: what's left of each wave factor
+w_se1 =~ 1*se_1;  w_se2 =~ 1*se_2;  w_se3 =~ 1*se_3
+w_ms1 =~ 1*ms_1;  w_ms2 =~ 1*ms_2;  w_ms3 =~ 1*ms_3
+
+# The wave factor's own residual variance is now carried by w_*: fix to 0
+se_1 ~~ 0*se_1;  se_2 ~~ 0*se_2;  se_3 ~~ 0*se_3
+ms_1 ~~ 0*ms_1;  ms_2 ~~ 0*ms_2;  ms_3 ~~ 0*ms_3
+
+# Random intercepts are uncorrelated with the wave-1 within-person parts
+RI_se ~~ 0*w_se1 + 0*w_ms1
+RI_ms ~~ 0*w_se1 + 0*w_ms1
+```
+
+. . .
+
+Each **wave factor = random intercept + within-person deviation**. That is the whole RI-CLPM trick.
+
+## Step 2: RI-CLPM syntax (3/3): dynamics {.smaller}
+
+```r
+# Stability & cross-lagged paths (labels equal across waves => stationarity)
+w_se2 ~ ar_se*w_se1 + cl_ms2se*w_ms1
+w_ms2 ~ ar_ms*w_ms1 + cl_se2ms*w_se1
+w_se3 ~ ar_se*w_se2 + cl_ms2se*w_ms2
+w_ms3 ~ ar_ms*w_ms2 + cl_se2ms*w_se2
+
+# Same-wave (residual) covariances
+w_se1 ~~ w_ms1
+w_se2 ~~ w_ms2
+w_se3 ~~ w_ms3
+```
+
+. . .
+
+- Shared **labels** (`ar_se`, `cl_ms2se`, ...) constrain each path to be **equal across waves**
+- Drop the labels → free model, and compare them with `lavTestLRT()`
+- Fit with `lavaan(..., data = long, meanstructure = TRUE)` (plus the same automatic-default options as above)
+
+## Step 2: Fit & stationarity {.smaller}
+
+```{r}
+#| echo: false
+ri_free <- get_riclpm("free"); ri_eq <- get_riclpm("equal")
+fit_kable(fit_tab(list(ri_free, ri_eq), c("RI-CLPM: paths free", "RI-CLPM: paths equal"), ref = c(NA, 1)))
+```
+
+::: {.fragment}
+- The model fits well (CFI/RMSEA/SRMR all excellent).
+- Constraining the stability and cross-lagged paths to be **equal across waves does not hurt fit** (Δχ² *p* = `r fmt_p(lavTestLRT(ri_free, ri_eq)[2, "Pr(>Chisq)"])`), so we keep the simpler, **stationary** model.
+:::
+
+## Step 2: Results: the within-person dynamics {.smaller}
+
+```{r}
+#| echo: false
+ss <- standardizedSolution(ri_eq)
+k  <- ss$op == "~" & ss$lhs %in% c("w_se2", "w_ms2")
+nm <- c("w_se2~w_se1" = "Efficacy → Efficacy (stability)", "w_se2~w_ms1" = "Mastery → Efficacy (cross-lag)",
+        "w_ms2~w_ms1" = "Mastery → Mastery (stability)",   "w_ms2~w_se1" = "Efficacy → Mastery (cross-lag)")
+d <- ss[k, ]
+dyn <- data.frame(Path = nm[paste0(d$lhs, "~", d$rhs)], `β` = d$est.std, SE = d$se,
+                  `95% CI` = sprintf("[%s, %s]", f2(d$ci.lower), f2(d$ci.upper)), p = fmt_p(d$pvalue),
+                  check.names = FALSE)
+dyn <- dyn[c(1, 3, 2, 4), ]
+knitr::kable(dyn, digits = 2, row.names = FALSE)
+```
+
+::: {.fragment}
+- **Stability:** a student who is above their *own* usual level one wave tends to stay somewhat above at the next (β ≈ .36 and .45).
+- **Mastery → Efficacy** is a clear effect: β ≈ `r f2(dyn$"β"[dyn$Path == "Mastery → Efficacy (cross-lag)"])`.
+- **Efficacy → Mastery** is **near zero** (the CI includes 0).
+:::
+
+## Step 2: Results: the stable differences {.smaller}
+
+```{r}
+#| echo: false
+rr <- subset(ss, op == "~~" & lhs == "RI_se" & rhs == "RI_ms")
+rw <- subset(ss, op == "~~" & lhs == "w_se2" & rhs == "w_ms2")
+```
+
+- **RI correlation** = `r f2(rr$est.std)`: students with a chronically higher efficacy tend to have chronically higher mastery. This is the **between-person** association.
+- **Same-wave within-person correlation** = `r f2(rw$est.std)`: in a wave when a student is above their own usual efficacy, they also tend to be above their own usual mastery.
+
+. . .
+
+**The substantive story:** the two constructs are tied together across students (stable), *and* within students mastery **builds** efficacy more than efficacy builds mastery.
+
+
+## Reporting a longitudinal model {.smaller}
+
+- **Design:** waves, spacing, *n* per wave, attrition & missing-data handling
+- **Measurement invariance over time:** fit table, partial-invariance decisions (which intercepts were freed)
+- **Model:** RI-CLPM vs CLPM justification; correlated residuals for repeated indicators; stationarity test
+- **Within-person estimates:** standardized paths with CIs, *interpreted as within-person*
+- **Between-person:** random-intercept variances and covariance
+- **Limits:** lag choice, time-varying confounders, "temporal precedence ≠ causation"
+
+---
+
+# Part 3: Non-recursive Models and Instruments {background-color="#f4f4f4"}
+
+## Same problem, one wave
+
+What if you can't re-measure? Or the effects happen faster than any wave spacing?
+
+```{r}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 2.6
+ggplot() + theme_void() + coord_equal(clip = "off") + expand_limits(x = c(-3.2, 3.8), y = c(-1, 1.6)) +
+  annotate("rect", xmin = -3, xmax = -1, ymin = -.5, ymax = .5, fill = dk) +
+  annotate("text", x = -2, y = 0, label = "Efficacy", colour = "white", size = 5) +
+  annotate("rect", xmin = 1, xmax = 3, ymin = -.5, ymax = .5, fill = dk) +
+  annotate("text", x = 2, y = 0, label = "Quiz score", colour = "white", size = 5) +
+  annotate("segment", x = -.95, xend = .95, y = .22, yend = .22, colour = oNG, linewidth = 1.3, arrow = ar1) +
+  annotate("segment", x = .95, xend = -.95, y = -.22, yend = -.22, colour = BLU, linewidth = 1.3, arrow = ar1)
+```
+
+. . .
+
+A different kind of extra information: **an instrument**, a variable that pushes one side of the loop.
+
+## What makes an instrument?
+
+A variable $Z$ that affects $X$ and has **no other route** to $Y$ except through $X$:
+
+1. **Relevance:** $Z$ predicts $X$ (strongly enough)
+2. **Exclusion:** $Z$ has **no direct effect** on $Y$ (only via $X$)
+3. **Independence:** $Z$ is unrelated to the unmeasured causes of $X$ and $Y$ (as good as random)
+
+
+## Assessment example (randomised offers)
+
+- `coach`: random offer of *feedback coaching*. Plausibly shifts **efficacy**, and affects **scores** only through efficacy.
+- `tutor`: random offer of *tutoring*. Plausibly shifts **scores**, and affects **efficacy** only through scores.
+
+*Each instrument "pushes" one side. The pushes tell us which way the arrows run.*
+
+
+
+# Part 4: Other Extensions {background-color="#f4f4f4"}
+
+## A quick tour {.smaller}
+
+| Extension | In one line | Builds on |
+|---|---|---|
+| **Latent growth curve model (LGM)** | Models *trajectories*: each person has a latent intercept and slope over time | longitudinal / means |
+| **Latent change score model** | Models *change between waves* as a latent variable | longitudinal, RI-CLPM |
+| **MIMIC model** | Predictors of a latent variable and of individual items (**DIF**) in one model | invariance |
+| **Multilevel SEM** | SEM for **nested data** (students in schools), with within- and between-level models | multigroup, RI logic |
+| **Mediation / moderation** | Indirect effects (w5), and effects that **differ by a moderator** (latent interactions) | path models, multigroup |
+| **Bayesian SEM** | Priors, small samples, **approximate** invariance | all |
+| **Ordinal / categorical SEM** | Items treated as ordered categories (WLSMV, thresholds) | CFA, invariance |
+| **ESEM** | Exploratory + confirmatory: allow cross-loadings in a CFA framework | CFA |
+| **Mixture / growth-mixture models** | **Unobserved** subgroups with different models/trajectories | multigroup |
+| **Power analysis for SEM** | Plan *n* for fit, specific paths, or invariance tests | everything |
+
+## Final Presenations
+
+- Take a previous project and update it. Present to class. 
+- 
+
+# Up Next
+
+- Mini Project Presentations
+  - 10 minutes max
+  - 2 minutes QnA
+
+
+
+## A tempting shortcut
+
+Compute a scale score for everyone and run a $t$-test.
+
+. . .
+
+That assumes, without testing, that
+
+- the items are equally related to the construct in every group (loadings)
+- an item score of "4" means the same *amount* of the construct in every group (intercepts)
+
+. . .
+
+Measurement invariance tests these assumptions using CFA & model comparison
+
