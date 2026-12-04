@@ -98,16 +98,18 @@ lag_diagram <- function(ri = FALSE) {
 
 # Agenda
 
+- Review
 - The invariance ladder
 - Multigroup models in lavaan
 - Non-recursive models
 - Other SEM extensions
 - Course evaluations
 
+## LVPA Review
 
-## Overview
+Lamaku > assignments > w14
 
-What extra information do we need to say something we can't say from one covariance matrix?
+- work in groups in breakout romms
 
 # Group Differences {background-color="#f4f4f4"}
 
@@ -126,8 +128,14 @@ Do the items relate to the construct in the same way across groups?
 - items have the same loading across groups (metric) AND
 - items have same intercept across groups (scalar)
 
+## Measurement Invariance: Conceptual
+
+- Constrain certain parameters to be equal across groups in the model 
+- See if that makes the fit worse
+
 ## The data: Holzinger & Swineford (1939) {.smaller}
 
+::: {style="font-size: 0.65em; line-height: 1.2;"}
 Nine mental-ability tests, intended to measure three abilities, given to 7th–8th graders at two schools (`Pasteur`, *n* = `r sum(hs$school == "Pasteur")`; `Grant-White`, *n* = `r sum(hs$school == "Grant-White")`).
 
 | Variable | Test | Intended ability |
@@ -141,6 +149,7 @@ Nine mental-ability tests, intended to measure three abilities, given to 7th–8
 | `x7` | Speeded addition | Speed |
 | `x8` | Speeded counting of dots | Speed |
 | `x9` | Speeded discrimination of straight and curved capitals | Speed |
+:::
 
 ## A Diagram {.smaller}
 
@@ -361,8 +370,9 @@ Mental-ability tests for 7th–8th graders at two schools (`Pasteur`, *n* = `r s
 
 . . .
 
-## Example RQ
+## Example RQ {.smaller}
 
+::: {style="font-size: 0.75em; line-height: 1.2;"}
 Do Pasteur and Grant-White students differ in visual, textual, and speed ability?
 
 To answer it fairly, we first need to know whether the tests measure those abilities the same way at both schools:
@@ -371,6 +381,7 @@ To answer it fairly, we first need to know whether the tests measure those abili
 2. Do the items relate to the factors equally, with equal loadings? (metric)
 3. Does the same factor level produce the same item score, with equal intercepts? (scalar)
 4. If so (fully or partly), do the schools differ in **average ability** on each factor?
+:::
 
 ## Specify: one model, add `group =` {.smaller}
 
@@ -997,13 +1008,17 @@ A variable $Z$ that affects $X$ and has **no other route** to $Y$ except through
 ## Final Presenations
 
 - Take a previous project and update it. Present to class. 
-- 
+- 10 min; 2 min QnA
+- Standard conference presentation
 
 # Up Next
 
 - Mini Project Presentations
-  - 10 minutes max
-  - 2 minutes QnA
+
+# Course evaluations
+
+Go to the email/link and complete today. 
+- Bonus points if everyone does them.
 
 
 
