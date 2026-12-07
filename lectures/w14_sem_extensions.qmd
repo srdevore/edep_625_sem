@@ -670,6 +670,8 @@ If some students are *always* more confident, and *always* score higher:
 
 . . .
 
+## Random Intercepts CLPM
+
 **RI-CLPM** (random-intercept CLPM; Hamaker, Kuiper & Grasman, 2015) separates:
 
 - **Between-person**, stable differences: a *random intercept* for each construct
